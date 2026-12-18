@@ -1,18 +1,18 @@
-// FlClash (Android) 覆写脚本 - 新加坡/美国精简省流 + 防断流方案
-// 使用方式：FlClash → 工具 → 进阶配置 → 脚本 → 新建并粘贴本脚本 → 在你的机场订阅上开启「覆写 → 脚本」
+// FlClash (Android) 覆写脚本 - 低倍率优先 + 4x 专线自动回退 + 防断流方案 (2026-12-18 节点重构版)
+// 远程订阅地址：https://raw.githubusercontent.com/meitiananhao/proxy-rules/main/FlClash-SaveData.js
 // 特点：
-// 1. 订阅每次自动更新都会自动执行，节点换端口不丢失，完全不覆盖 FlClash 原生 Android VPN/TUN
-// 2. 主出口 & AI 默认走 🇸🇬 新加坡 (1x)（fallback 故障转移，不断不切）；🇺🇸 美国 (1x) 一键可切
-// 3. 流媒体（YouTube/Netflix/Spotify/Twitch/Vimeo）自动走新美 0.5x 半倍省流节点
-// 4. 4x 专线/美国家宽保留在手动分组；其他地区收纳至 🌐 其他地区
-// 5. 关闭 IPv6 + DNSPod 解析节点（规避 BGP1 阿里 DNS 故障入口）+ 屏蔽流媒体 QUIC + 去广告 + 常见国产大流量 App 直连
+// 1. 订阅每次自动更新都会自动执行，不覆盖 FlClash 原生 Android VPN/TUN
+// 2. 🇸🇬 新加坡 (低倍→4x) / 🇺🇸 美国 (低倍→4x)：按 1x → 0.5x → 4x 专线顺序 fallback，低倍率可用优先省流，全挂自动切 4x 不断网，恢复后自动切回
+// 3. ⚡ 省流优先 (0.5x→4x)：流媒体（YouTube/Netflix/Spotify/Twitch/Vimeo）按 0.5x → 1x → 4x 严格优先级回退
+// 4. 保留手选分组与 🌐 其他地区 (4x)，命名如实标注倍率
+// 5. 关闭 IPv6 + DNSPod 解析节点 + 屏蔽流媒体 QUIC + 去广告 + 校园网/政务网银/常见国产大流量 App 透明直连
 
 function main(config) {
   if (!config || typeof config !== "object") {
     return config;
   }
 
-  // 0. 透明直连清单（校园网 / 学术库 / 政务网银 — 做到如同未开代理）
+  // 0. 透明直连清单（校园网 / 学术库 / 政务网银 / 镇江公交 — 做到如同未开代理）
   const TRANSPARENT_DIRECT_DOMAINS = [
     "just.edu.cn",
     "edu.cn",
@@ -91,7 +91,7 @@ function main(config) {
     ],
   };
 
-  // 3. DNS 优化（关闭 IPv6 + 国内外分离 + DNSPod 解析节点规避 BGP1 故障入口）
+  // 3. DNS 优化（关闭 IPv6 + 国内外分离 + DNSPod 解析节点）
   config["dns"] = {
     enable: true,
     ipv6: false,
@@ -143,7 +143,7 @@ function main(config) {
     ],
   };
 
-  // 4. 重构新加坡 & 美国精简策略组
+  // 4. 重构策略组（低倍率优先 + 4x 专线自动故障转移，低倍率恢复后 10 分钟内自动切回）
   const allProxies = Array.isArray(config.proxies)
     ? config.proxies.map((p) => p && p.name).filter(Boolean)
     : [];
@@ -152,30 +152,46 @@ function main(config) {
   const isSG = (n) => /新加坡|\bSG\b/i.test(n) && !isInfo(n);
   const isUS = (n) => /美国|\bUS\b/i.test(n) && !isInfo(n);
   const isHalf = (n) => /x0\.5/i.test(n);
-  const isHigh = (n) => /x[2-9]/i.test(n);
-
-  const sgAll = allProxies.filter(isSG);
-  const usAll = allProxies.filter(isUS);
-  const sg1x = sgAll.filter((n) => !isHalf(n) && !isHigh(n));
-  const us1x = usAll.filter((n) => !isHalf(n) && !isHigh(n));
-  const sgUsHalf = allProxies.filter((n) => (isSG(n) || isUS(n)) && isHalf(n));
-  const otherRegions = allProxies.filter((n) => !isSG(n) && !isUS(n) && !isInfo(n));
-
+  const isHigh = (n) => /x[2-9]|x\d{2,}/i.test(n);
+  const uniq = (arr) => [...new Set(arr)];
   const nonEmpty = (arr, fallback) => (arr.length > 0 ? arr : fallback);
+
   const anyUsable = nonEmpty(
     allProxies.filter((n) => !isInfo(n)),
     ["DIRECT"]
   );
 
+  const sgAll = allProxies.filter(isSG);
+  const usAll = allProxies.filter(isUS);
+  const sgHalf = sgAll.filter(isHalf);
+  const usHalf = usAll.filter(isHalf);
+  const sg1x = sgAll.filter((n) => !isHalf(n) && !isHigh(n));
+  const us1x = usAll.filter((n) => !isHalf(n) && !isHigh(n));
+  const sgHigh = sgAll.filter(isHigh);
+  const usHigh = usAll.filter(isHigh);
+  const otherRegions = allProxies.filter((n) => !isSG(n) && !isUS(n) && !isInfo(n));
+
+  // 严格按低倍率在前、4x 专线在后的顺序构造 fallback 队列
+  const sgLowToHigh = uniq([...sg1x, ...sgHalf, ...sgHigh]);
+  const usLowToHigh = uniq([...us1x, ...usHalf, ...usHigh]);
+  const saverLowToHigh = uniq([
+    ...sgHalf,
+    ...usHalf,
+    ...sg1x,
+    ...us1x,
+    ...sgHigh,
+    ...usHigh,
+  ]);
+
   const MAIN_GROUP = "🚀 节点选择";
   const AI_GROUP = "🤖 AI 专用";
-  const MEDIA_GROUP = "🎬 流媒体 (0.5x)";
-  const AUTO_HALF_GROUP = "⚡ 新美自动 0.5x";
-  const SG_1X_GROUP = "🇸🇬 新加坡 (1x)";
-  const US_1X_GROUP = "🇺🇸 美国 (1x)";
-  const SG_ALL_GROUP = "🇸🇬 新加坡 (全部含4x)";
-  const US_ALL_GROUP = "🇺🇸 美国 (全部含4x)";
-  const OTHER_GROUP = "🌐 其他地区";
+  const MEDIA_GROUP = "🎬 流媒体";
+  const SG_AUTO_GROUP = "🇸🇬 新加坡 (低倍→4x)";
+  const US_AUTO_GROUP = "🇺🇸 美国 (低倍→4x)";
+  const SAVER_GROUP = "⚡ 省流优先 (0.5x→4x)";
+  const SG_MANUAL_GROUP = "🇸🇬 新加坡 (手选)";
+  const US_MANUAL_GROUP = "🇺🇸 美国 (手选)";
+  const OTHER_GROUP = "🌐 其他地区 (4x)";
 
   const oldGroupNames = new Set(
     Array.isArray(config["proxy-groups"])
@@ -190,11 +206,11 @@ function main(config) {
       name: MAIN_GROUP,
       type: "select",
       proxies: [
-        SG_1X_GROUP,
-        US_1X_GROUP,
-        AUTO_HALF_GROUP,
-        SG_ALL_GROUP,
-        US_ALL_GROUP,
+        SG_AUTO_GROUP,
+        US_AUTO_GROUP,
+        SAVER_GROUP,
+        SG_MANUAL_GROUP,
+        US_MANUAL_GROUP,
         OTHER_GROUP,
         "DIRECT",
       ],
@@ -203,10 +219,11 @@ function main(config) {
       name: AI_GROUP,
       type: "select",
       proxies: [
-        SG_1X_GROUP,
-        US_1X_GROUP,
-        SG_ALL_GROUP,
-        US_ALL_GROUP,
+        SG_AUTO_GROUP,
+        US_AUTO_GROUP,
+        SG_MANUAL_GROUP,
+        US_MANUAL_GROUP,
+        OTHER_GROUP,
         MAIN_GROUP,
       ],
     },
@@ -214,47 +231,47 @@ function main(config) {
       name: MEDIA_GROUP,
       type: "select",
       proxies: [
-        AUTO_HALF_GROUP,
-        ...sgUsHalf,
-        SG_1X_GROUP,
-        US_1X_GROUP,
-        SG_ALL_GROUP,
-        US_ALL_GROUP,
+        SAVER_GROUP,
+        SG_AUTO_GROUP,
+        US_AUTO_GROUP,
+        SG_MANUAL_GROUP,
+        US_MANUAL_GROUP,
+        OTHER_GROUP,
       ],
     },
     {
-      // 故障转移：主节点不断绝不乱切，保护手机长连接与 AI 对话
-      name: SG_1X_GROUP,
+      // 故障转移：低倍率优先，全挂时自动回退 4x 专线；每 10 分钟复测，低倍率恢复自动切回
+      name: SG_AUTO_GROUP,
       type: "fallback",
       url: testUrl,
-      interval: 1200,
+      interval: 600,
       lazy: true,
-      proxies: nonEmpty(sg1x, nonEmpty(sgAll, anyUsable)),
+      proxies: nonEmpty(sgLowToHigh, anyUsable),
     },
     {
-      name: US_1X_GROUP,
+      name: US_AUTO_GROUP,
       type: "fallback",
       url: testUrl,
-      interval: 1200,
+      interval: 600,
       lazy: true,
-      proxies: nonEmpty(us1x, nonEmpty(usAll, anyUsable)),
+      proxies: nonEmpty(usLowToHigh, anyUsable),
     },
     {
-      name: AUTO_HALF_GROUP,
-      type: "url-test",
+      // 省流严格优先级：0.5x → 1x → 4x，不因 4x 延迟更低而误切走 0.5x
+      name: SAVER_GROUP,
+      type: "fallback",
       url: testUrl,
-      interval: 1200,
-      tolerance: 50,
+      interval: 600,
       lazy: true,
-      proxies: nonEmpty(sgUsHalf, nonEmpty(sg1x, anyUsable)),
+      proxies: nonEmpty(saverLowToHigh, anyUsable),
     },
     {
-      name: SG_ALL_GROUP,
+      name: SG_MANUAL_GROUP,
       type: "select",
       proxies: nonEmpty(sgAll, anyUsable),
     },
     {
-      name: US_ALL_GROUP,
+      name: US_MANUAL_GROUP,
       type: "select",
       proxies: nonEmpty(usAll, anyUsable),
     },
@@ -299,7 +316,7 @@ function main(config) {
     "GEOSITE,steam@cn,DIRECT",
     "GEOSITE,microsoft@cn,DIRECT",
 
-    // 流媒体自动分流到新美 0.5x 半倍省流组
+    // 流媒体自动分流到省流优先组（0.5x → 1x → 4x 兜底）
     `GEOSITE,youtube,${MEDIA_GROUP}`,
     `GEOSITE,netflix,${MEDIA_GROUP}`,
     `GEOSITE,spotify,${MEDIA_GROUP}`,
@@ -311,7 +328,7 @@ function main(config) {
     `DOMAIN-SUFFIX,ipleak.net,${MAIN_GROUP}`,
     `DOMAIN-SUFFIX,whoer.net,${MAIN_GROUP}`,
 
-    // AI 与 Google APIs 统一走 AI 专用组（默认新加坡 1x，可单独一键切美国）
+    // AI 与 Google APIs 统一走 AI 专用组（默认新加坡低倍→4x，可单独一键切美国）
     `GEOSITE,openai,${AI_GROUP}`,
     `GEOSITE,anthropic,${AI_GROUP}`,
     `GEOSITE,google-gemini,${AI_GROUP}`,
@@ -323,7 +340,7 @@ function main(config) {
     `DOMAIN-SUFFIX,perplexity.ai,${AI_GROUP}`,
   ];
 
-  // 移除订阅中强行把 OneDrive / Apple 指去代理的旧规则，并迁移旧策略组名
+  // 移除订阅中强行把 OneDrive / Apple 指去代理的旧规则及 198.18 脏规则，并迁移旧策略组名
   const shouldDropRule = (rule) =>
     /^(DOMAIN-KEYWORD,onedrive|DOMAIN,onedrive\.live\.com|DOMAIN-SUFFIX,(apps|itunes|blobstore)\.apple\.com|IP-CIDR,198\.18\.0\.0\/16),/i.test(
       rule
