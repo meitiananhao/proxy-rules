@@ -191,7 +191,7 @@ function main(config) {
   const SAVER_GROUP = "⚡ 省流优先 (0.5x→4x)";
   const SG_MANUAL_GROUP = "🇸🇬 新加坡 (手选)";
   const US_MANUAL_GROUP = "🇺🇸 美国 (手选)";
-  const OTHER_GROUP = "🌐 其他地区 (4x)";
+  const OTHER_GROUP = "🌐 其他地区";
 
   const oldGroupNames = new Set(
     Array.isArray(config["proxy-groups"])
@@ -316,8 +316,9 @@ function main(config) {
     "GEOSITE,steam@cn,DIRECT",
     "GEOSITE,microsoft@cn,DIRECT",
 
-    // 流媒体自动分流到省流优先组（0.5x → 1x → 4x 兜底）
-    `GEOSITE,youtube,${MEDIA_GROUP}`,
+    // YouTube 与 Google 必须同出口，避免 0.5x 节点触发 google.com/sorry 时出现 IP1 ≠ IP2 死锁
+    `GEOSITE,youtube,${MAIN_GROUP}`,
+    // 其余流媒体自动分流到省流优先组（0.5x → 1x → 4x 兜底）
     `GEOSITE,netflix,${MEDIA_GROUP}`,
     `GEOSITE,spotify,${MEDIA_GROUP}`,
     `GEOSITE,twitch,${MEDIA_GROUP}`,
