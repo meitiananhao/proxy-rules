@@ -1,11 +1,8 @@
-// FlClash (Android) 覆写脚本 - 低倍率优先 + 4x 专线自动回退 + 防断流方案 (2026-12-18 节点重构版)
+// FlClash (Android) 覆写脚本 - 自适应双模式 (2026-12-21)
 // 远程订阅地址：https://raw.githubusercontent.com/meitiananhao/proxy-rules/main/FlClash-SaveData.js
-// 特点：
-// 1. 订阅每次自动更新都会自动执行，不覆盖 FlClash 原生 Android VPN/TUN
-// 2. 🇸🇬 新加坡 (低倍→4x) / 🇺🇸 美国 (低倍→4x)：按 1x → 0.5x → 4x 专线顺序 fallback，低倍率可用优先省流，全挂自动切 4x 不断网，恢复后自动切回
-// 3. ⚡ 省流优先 (0.5x→4x)：流媒体（YouTube/Netflix/Spotify/Twitch/Vimeo）按 0.5x → 1x → 4x 严格优先级回退
-// 4. 保留手选分组与 🌐 其他地区 (4x)，命名如实标注倍率
-// 5. 关闭 IPv6 + DNSPod 解析节点 + 屏蔽流媒体 QUIC + 去广告 + 校园网/政务网银/常见国产大流量 App 透明直连
+// 模式 1（商业机场，如轻语机场）：新加坡/美国 低倍→4x 故障回退 + 流媒体省流 + YouTube 与 Google 同出口
+// 模式 2（CF 自建 edgetunnel / vless+ws 订阅）：保留原生策略组与全量分流规则（不再误改 🎯 全球直连 / 🛑 全球拦截），
+//        仅注入透明直连清单、关闭 IPv6、禁 QUIC、去 198.18 脏规则、明确 udp:false 与测速降频(lazy:true, interval:600)
 
 function main(config) {
   if (!config || typeof config !== "object") {
@@ -143,12 +140,133 @@ function main(config) {
     ],
   };
 
-  // 4. 重构策略组（低倍率优先 + 4x 专线自动故障转移，低倍率恢复后 10 分钟内自动切回）
-  const allProxies = Array.isArray(config.proxies)
-    ? config.proxies.map((p) => p && p.name).filter(Boolean)
-    : [];
+  // 共用前置规则（透明直连 / DoH 防环 / 禁 QUIC / 广告与 Android 国产大流量 App 直连）
+  const commonPrependRules = [
+    ...transparentDirectRules,
+    "DOMAIN,dns.alidns.com,DIRECT",
+    "DOMAIN,doh.pub,DIRECT",
+    "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,youtube)),REJECT",
+    "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,google)),REJECT",
+    "GEOSITE,category-ads-all,REJECT",
+    "PROCESS-NAME,com.baidu.netdisk,DIRECT",
+    "PROCESS-NAME,com.alicloud.databox,DIRECT",
+    "PROCESS-NAME,com.quark.browser,DIRECT",
+    "PROCESS-NAME,com.xunlei.downloadprovider,DIRECT",
+    "PROCESS-NAME,com.microsoft.skydrive,DIRECT",
+    "PROCESS-NAME,tv.danmaku.bili,DIRECT",
+    "PROCESS-NAME,com.ss.android.ugc.aweme,DIRECT",
+    "PROCESS-NAME,com.xingin.xhs,DIRECT",
+    "PROCESS-NAME,com.smile.gifmaker,DIRECT",
+    "GEOSITE,private,DIRECT",
+    "GEOIP,private,DIRECT,no-resolve",
+    "GEOSITE,apple,DIRECT",
+    "GEOSITE,onedrive,DIRECT",
+    "DOMAIN-KEYWORD,onedrive,DIRECT",
+    "GEOSITE,steam@cn,DIRECT",
+    "GEOSITE,microsoft@cn,DIRECT",
+  ];
 
+  // 移除订阅中强行把 OneDrive / Apple 指去代理的旧规则及 198.18 脏规则
+  const shouldDropRule = (rule) =>
+    /^(DOMAIN-KEYWORD,onedrive|DOMAIN,onedrive\.live\.com|DOMAIN-SUFFIX,(apps|itunes|blobstore)\.apple\.com|IP-CIDR,198\.18\.0\.0\/16),/i.test(
+      rule
+    );
+
+  // 4. 自动识别订阅类型：CF 自建 edgetunnel (无地区名且全部为 vless+ws) vs 商业地区机场
   const isInfo = (n) => /官网|剩余流量|距离下次重置|到期|套餐/i.test(n);
+  const proxyObjs = Array.isArray(config.proxies) ? config.proxies.filter((p) => p && p.name) : [];
+  const usableProxyObjs = proxyObjs.filter((p) => !isInfo(p.name));
+  const hasRegionNodes = usableProxyObjs.some((p) =>
+    /新加坡|\bSG\b|美国|\bUS\b|香港|\bHK\b|日本|\bJP\b|台湾|\bTW\b/i.test(p.name)
+  );
+  const isCfSelfHosted =
+    usableProxyObjs.length > 0 &&
+    !hasRegionNodes &&
+    usableProxyObjs.every(
+      (p) =>
+        String(p.type || "").toLowerCase() === "vless" &&
+        String(p.network || "").toLowerCase() === "ws"
+    );
+
+  const testUrl = "http://www.gstatic.com/generate_204";
+  const MAIN_GROUP = "🚀 节点选择";
+
+  // === 模式 2：CF 自建 edgetunnel 订阅 ===
+  if (isCfSelfHosted) {
+    config.proxies = proxyObjs.map((p) =>
+      Object.assign({}, p, {
+        udp: false,
+        "skip-cert-verify": false,
+      })
+    );
+
+    const existingGroups = Array.isArray(config["proxy-groups"]) ? config["proxy-groups"] : [];
+    const cfNames = usableProxyObjs.map((p) => p.name);
+
+    if (existingGroups.length > 0) {
+      config["proxy-groups"] = existingGroups.map((g) => {
+        if (!g || typeof g !== "object") return g;
+        const gType = String(g.type || "").toLowerCase();
+        if (gType === "url-test" || gType === "fallback" || gType === "load-balance") {
+          return Object.assign({}, g, {
+            url: g.url || testUrl,
+            interval: Math.max(Number(g.interval) || 0, 600),
+            lazy: true,
+          });
+        }
+        return g;
+      });
+    } else {
+      config["proxy-groups"] = [
+        {
+          name: MAIN_GROUP,
+          type: "select",
+          proxies: ["♻️ 自动选择", "🔯 故障转移", "DIRECT", ...cfNames],
+        },
+        {
+          name: "♻️ 自动选择",
+          type: "url-test",
+          url: testUrl,
+          interval: 600,
+          tolerance: 50,
+          lazy: true,
+          proxies: cfNames,
+        },
+        {
+          name: "🔯 故障转移",
+          type: "fallback",
+          url: testUrl,
+          interval: 600,
+          lazy: true,
+          proxies: cfNames,
+        },
+      ];
+    }
+
+    const groupNames = new Set(
+      config["proxy-groups"].map((g) => g && g.name).filter(Boolean)
+    );
+    const ipCheckTarget = groupNames.has(MAIN_GROUP) ? MAIN_GROUP : config["proxy-groups"][0].name;
+
+    // 保留全部原生规则（绝不把 🎯 全球直连 / 🛑 全球拦截 / ☁️ CloudFlareCDN 误改写为代理）
+    const cleanedExisting = (Array.isArray(config.rules) ? config.rules : []).filter(
+      (r) => typeof r === "string" && !shouldDropRule(r)
+    );
+
+    const cfPrependRules = [
+      ...commonPrependRules,
+      `DOMAIN-SUFFIX,browserleaks.com,${ipCheckTarget}`,
+      `DOMAIN-SUFFIX,ipleak.net,${ipCheckTarget}`,
+      `DOMAIN-SUFFIX,whoer.net,${ipCheckTarget}`,
+    ];
+
+    config.rules = [...cfPrependRules, ...cleanedExisting];
+    return config;
+  }
+
+  // === 模式 1：商业地区机场（轻语机场等） ===
+  const allProxies = proxyObjs.map((p) => p.name);
+
   const isSG = (n) => /新加坡|\bSG\b/i.test(n) && !isInfo(n);
   const isUS = (n) => /美国|\bUS\b/i.test(n) && !isInfo(n);
   const isHalf = (n) => /x0\.5/i.test(n);
@@ -171,7 +289,6 @@ function main(config) {
   const usHigh = usAll.filter(isHigh);
   const otherRegions = allProxies.filter((n) => !isSG(n) && !isUS(n) && !isInfo(n));
 
-  // 严格按低倍率在前、4x 专线在后的顺序构造 fallback 队列
   const sgLowToHigh = uniq([...sg1x, ...sgHalf, ...sgHigh]);
   const usLowToHigh = uniq([...us1x, ...usHalf, ...usHigh]);
   const saverLowToHigh = uniq([
@@ -183,7 +300,6 @@ function main(config) {
     ...usHigh,
   ]);
 
-  const MAIN_GROUP = "🚀 节点选择";
   const AI_GROUP = "🤖 AI 专用";
   const MEDIA_GROUP = "🎬 流媒体";
   const SG_AUTO_GROUP = "🇸🇬 新加坡 (低倍→4x)";
@@ -198,8 +314,6 @@ function main(config) {
       ? config["proxy-groups"].map((g) => g && g.name).filter(Boolean)
       : []
   );
-
-  const testUrl = "http://www.gstatic.com/generate_204";
 
   config["proxy-groups"] = [
     {
@@ -240,7 +354,6 @@ function main(config) {
       ],
     },
     {
-      // 故障转移：低倍率优先，全挂时自动回退 4x 专线；每 10 分钟复测，低倍率恢复自动切回
       name: SG_AUTO_GROUP,
       type: "fallback",
       url: testUrl,
@@ -257,7 +370,6 @@ function main(config) {
       proxies: nonEmpty(usLowToHigh, anyUsable),
     },
     {
-      // 省流严格优先级：0.5x → 1x → 4x，不因 4x 延迟更低而误切走 0.5x
       name: SAVER_GROUP,
       type: "fallback",
       url: testUrl,
@@ -282,41 +394,9 @@ function main(config) {
     },
   ];
 
-  // 5. 分流规则（针对 Android 适配）
   const prependRules = [
-    ...transparentDirectRules,
-    // DoH 服务器直连，防止 DNS 循环
-    "DOMAIN,dns.alidns.com,DIRECT",
-    "DOMAIN,doh.pub,DIRECT",
-
-    // 屏蔽 YouTube / Google 的 QUIC (UDP 443)，回退 TCP 省流更稳
-    "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,youtube)),REJECT",
-    "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,google)),REJECT",
-
-    // 屏蔽广告与遥测埋点
-    "GEOSITE,category-ads-all,REJECT",
-
-    // Android 常见大流量国产 App / 网盘 / 下载器按包名直连（双重保险）
-    "PROCESS-NAME,com.baidu.netdisk,DIRECT",
-    "PROCESS-NAME,com.alicloud.databox,DIRECT",
-    "PROCESS-NAME,com.quark.browser,DIRECT",
-    "PROCESS-NAME,com.xunlei.downloadprovider,DIRECT",
-    "PROCESS-NAME,com.microsoft.skydrive,DIRECT",
-    "PROCESS-NAME,tv.danmaku.bili,DIRECT",
-    "PROCESS-NAME,com.ss.android.ugc.aweme,DIRECT",
-    "PROCESS-NAME,com.xingin.xhs,DIRECT",
-    "PROCESS-NAME,com.smile.gifmaker,DIRECT",
-
-    // 局域网、OneDrive、国内下载与微软/Steam 国内 CDN 直连
-    "GEOSITE,private,DIRECT",
-    "GEOIP,private,DIRECT,no-resolve",
-    "GEOSITE,apple,DIRECT",
-    "GEOSITE,onedrive,DIRECT",
-    "DOMAIN-KEYWORD,onedrive,DIRECT",
-    "GEOSITE,steam@cn,DIRECT",
-    "GEOSITE,microsoft@cn,DIRECT",
-
-    // YouTube 与 Google 必须同出口，避免 0.5x 节点触发 google.com/sorry 时出现 IP1 ≠ IP2 死锁
+    ...commonPrependRules,
+    // YouTube 与 Google 必须同出口，避免触发 google.com/sorry 时出现 IP1 ≠ IP2 死锁
     `GEOSITE,youtube,${MAIN_GROUP}`,
     // 其余流媒体自动分流到省流优先组（0.5x → 1x → 4x 兜底）
     `GEOSITE,netflix,${MEDIA_GROUP}`,
@@ -329,7 +409,7 @@ function main(config) {
     `DOMAIN-SUFFIX,ipleak.net,${MAIN_GROUP}`,
     `DOMAIN-SUFFIX,whoer.net,${MAIN_GROUP}`,
 
-    // AI 与 Google APIs 统一走 AI 专用组（默认新加坡低倍→4x，可单独一键切美国）
+    // AI 与 Google APIs 统一走 AI 专用组
     `GEOSITE,openai,${AI_GROUP}`,
     `GEOSITE,anthropic,${AI_GROUP}`,
     `GEOSITE,google-gemini,${AI_GROUP}`,
@@ -341,11 +421,9 @@ function main(config) {
     `DOMAIN-SUFFIX,perplexity.ai,${AI_GROUP}`,
   ];
 
-  // 移除订阅中强行把 OneDrive / Apple 指去代理的旧规则及 198.18 脏规则，并迁移旧策略组名
-  const shouldDropRule = (rule) =>
-    /^(DOMAIN-KEYWORD,onedrive|DOMAIN,onedrive\.live\.com|DOMAIN-SUFFIX,(apps|itunes|blobstore)\.apple\.com|IP-CIDR,198\.18\.0\.0\/16),/i.test(
-      rule
-    );
+  // 保护语义直连/拦截旧组，不误改写为代理
+  const preserveDirect = new Set(["🎯 全球直连", "DIRECT"]);
+  const preserveReject = new Set(["🛑 全球拦截", "REJECT", "REJECT-DROP"]);
 
   const rewriteTarget = (rule) => {
     const parts = rule.split(",");
@@ -354,7 +432,12 @@ function main(config) {
       if (parts[targetIdx].trim() === "no-resolve" && parts.length >= 3) {
         targetIdx = parts.length - 2;
       }
-      if (oldGroupNames.has(parts[targetIdx])) {
+      const tgt = parts[targetIdx];
+      if (preserveDirect.has(tgt)) {
+        parts[targetIdx] = "DIRECT";
+      } else if (preserveReject.has(tgt)) {
+        parts[targetIdx] = "REJECT";
+      } else if (oldGroupNames.has(tgt)) {
         parts[targetIdx] = MAIN_GROUP;
       }
       return parts.join(",");
@@ -366,7 +449,6 @@ function main(config) {
     .filter((r) => typeof r === "string" && !shouldDropRule(r))
     .map(rewriteTarget);
 
-  // 在 GEOIP,CN / MATCH 之前补入 GEOSITE,cn,DIRECT
   const hasGeositeCn = cleanedExisting.some((r) => /^GEOSITE,cn,DIRECT/i.test(r));
   if (!hasGeositeCn) {
     const insertIdx = cleanedExisting.findIndex((r) => /^(GEOIP,CN|MATCH),/i.test(r));
