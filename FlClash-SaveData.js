@@ -1,10 +1,10 @@
-// FlClash (Android) 覆写脚本 - 自适应双模式 (2026-12-21)
+// FlClash (Android) 覆写脚本 - 自适应双模式 + AI 受限地区硬隔离 (2026-12-21)
 // 远程订阅地址：https://raw.githubusercontent.com/meitiananhao/proxy-rules/main/FlClash-SaveData.js
 // 模式 1（商业机场，如轻语机场）：新加坡/美国 低倍→4x 故障回退 + 流媒体省流 + YouTube 与 Google 同出口
 // 模式 2（CF 自建 edgetunnel / vless+ws 订阅）：保留原生策略组与全量分流规则（不再误改 🎯 全球直连 / 🛑 全球拦截），
 //        仅注入透明直连清单、关闭 IPv6、禁 QUIC、去 198.18 脏规则、明确 udp:false 与测速降频(lazy:true, interval:600)
 
-function main(config) {
+function main(config, profileName) {
   if (!config || typeof config !== "object") {
     return config;
   }
@@ -49,7 +49,7 @@ function main(config) {
     ...TRANSPARENT_DIRECT_DOMAINS.map((d) => `DOMAIN-SUFFIX,${d},DIRECT`),
   ];
 
-  // 1. 底层省电与长连接防断流参数（不改动 tun，由 FlClash Android 原生接管）
+  // 1. 底层性能与长连接防断流优化（两种模式共用）
   config["log-level"] = "warning";
   config["ipv6"] = false;
   config["tcp-concurrent"] = false;
@@ -57,14 +57,14 @@ function main(config) {
   config["keep-alive-interval"] = 15;
   config["geodata-mode"] = true;
   config["geo-auto-update"] = true;
-  config["geo-update-interval"] = 168; // 每 7 天自动更新 Geo 数据库
-  config["profile"] = Object.assign({}, config["profile"] || {}, {
+  config["geo-update-interval"] = 168; // 每 7 天更新一次 geosite/geoip
+  config.profile = Object.assign({}, config.profile || {}, {
     "store-selected": true,
     "store-fake-ip": true,
   });
 
-  // 2. 开启 Sniffer 域名嗅探（防浏览器 DoH 或纯 IP 请求绕过国内直连与去广告）
-  config["sniffer"] = {
+  // 2. 开启 Sniffer 域名嗅探（防止 TUN 模式下浏览器 DoH 或纯 IP 请求绕过域名分流）
+  config.sniffer = {
     enable: true,
     "force-dns-mapping": true,
     "parse-pure-ip": true,
@@ -83,13 +83,12 @@ function main(config) {
     },
     "skip-domain": [
       "Mijia Cloud",
-      "+.push.apple.com",
       ...transparentPlus,
     ],
   };
 
-  // 3. DNS 优化（关闭 IPv6 + 国内外分离 + DNSPod 解析节点）
-  config["dns"] = {
+  // 3. DNS 优化（关闭 IPv6 防 Google API 断流 + DNSPod 解析代理节点）
+  config.dns = {
     enable: true,
     ipv6: false,
     "enhanced-mode": "fake-ip",
@@ -99,6 +98,7 @@ function main(config) {
       "*.lan",
       "*.local",
       "*.arpa",
+      "*.ts.net",
       "time.*.com",
       "ntp.*.com",
       "+.stun.*.*",
@@ -109,7 +109,6 @@ function main(config) {
       "*.msftncsi.com",
       "www.msftconnecttest.com",
       "geosite:private",
-      "*.ts.net",
       ...transparentPlus,
       "geosite:cn",
     ],
@@ -140,7 +139,7 @@ function main(config) {
     ],
   };
 
-  // 共用前置规则（透明直连 / DoH 防环 / 禁 QUIC / 广告与 Android 国产大流量 App 直连）
+  // 共用前置规则（透明直连 / DoH 防环 / 禁 QUIC / 广告与本地大流量进程直连）
   const commonPrependRules = [
     ...transparentDirectRules,
     "DOMAIN,dns.alidns.com,DIRECT",
@@ -166,7 +165,7 @@ function main(config) {
     "GEOSITE,microsoft@cn,DIRECT",
   ];
 
-  // 移除订阅中强行把 OneDrive / Apple 指去代理的旧规则及 198.18 脏规则
+  // 清理订阅中把 Apple / OneDrive 强行指去代理的条目及 198.18 脏规则
   const shouldDropRule = (rule) =>
     /^(DOMAIN-KEYWORD,onedrive|DOMAIN,onedrive\.live\.com|DOMAIN-SUFFIX,(apps|itunes|blobstore)\.apple\.com|IP-CIDR,198\.18\.0\.0\/16),/i.test(
       rule
@@ -190,9 +189,49 @@ function main(config) {
 
   const testUrl = "http://www.gstatic.com/generate_204";
   const MAIN_GROUP = "🚀 节点选择";
+  const AI_GROUP = "🤖 AI 专用";
+  const AI_AUTO_GROUP = "🛡️ AI 自动 (新美日台)";
+  const AI_SAFE_GROUP = "🛡️ AI 安全节点 (排除港/澳/中/俄)";
+
+  // 严格禁止 AI 服务命中的受限/不支持地区（OpenAI / Claude / Gemini API 均受限或封禁）
+  const isAiBlocked = (n) =>
+    /香港|\bHK\b|hong\s*kong|澳门|\bMO\b|macau|macao|中国|\bCN\b|大陆|回国|俄罗斯|\bRU\b|russia|白俄|\bBY\b|伊朗|\bIR\b|朝鲜|\bKP\b|古巴|\bCU\b|叙利亚|\bSY\b|乌克兰|\bUA\b/i.test(
+      n
+    );
+
+  // 全量 AI 分流规则（严禁直连或回落至香港/澳门/大陆/俄等受限地区）
+  const buildAiRules = (targetGroup) => [
+    `GEOSITE,openai,${targetGroup}`,
+    `DOMAIN-SUFFIX,openai.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,chatgpt.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,oaistatic.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,oaiusercontent.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,sora.com,${targetGroup}`,
+    `GEOSITE,anthropic,${targetGroup}`,
+    `DOMAIN-SUFFIX,anthropic.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,claude.ai,${targetGroup}`,
+    `DOMAIN-SUFFIX,claude.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,claudeusercontent.com,${targetGroup}`,
+    `GEOSITE,google-gemini,${targetGroup}`,
+    `DOMAIN-SUFFIX,gemini.google.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,aistudio.google.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,makersuite.google.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,ai.google.dev,${targetGroup}`,
+    `DOMAIN-SUFFIX,notebooklm.google.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,notebooklm.google,${targetGroup}`,
+    `DOMAIN-SUFFIX,generativelanguage.googleapis.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,jules.google.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,labs.google,${targetGroup}`,
+    `DOMAIN-SUFFIX,antigravity.google,${targetGroup}`,
+    `DOMAIN-SUFFIX,googleapis.com,${targetGroup}`,
+    `DOMAIN-SUFFIX,perplexity.ai,${targetGroup}`,
+    `DOMAIN-SUFFIX,x.ai,${targetGroup}`,
+    `DOMAIN-SUFFIX,grok.com,${targetGroup}`,
+  ];
 
   // === 模式 2：CF 自建 edgetunnel 订阅 ===
   if (isCfSelfHosted) {
+    // 保持 servername / ws Host / skip-cert-verify: false，显式关闭 udp 适配 CF Workers WS
     config.proxies = proxyObjs.map((p) =>
       Object.assign({}, p, {
         udp: false,
@@ -202,8 +241,11 @@ function main(config) {
 
     const existingGroups = Array.isArray(config["proxy-groups"]) ? config["proxy-groups"] : [];
     const cfNames = usableProxyObjs.map((p) => p.name);
+    const cfSafeNames = cfNames.filter((n) => !isAiBlocked(n));
+    const cfAiMembers = cfSafeNames.length > 0 ? cfSafeNames : cfNames;
 
     if (existingGroups.length > 0) {
+      // 保留原生策略组结构与命名，仅做测速降频与 lazy 省请求优化
       config["proxy-groups"] = existingGroups.map((g) => {
         if (!g || typeof g !== "object") return g;
         const gType = String(g.type || "").toLowerCase();
@@ -243,6 +285,20 @@ function main(config) {
       ];
     }
 
+    // 注入独立 🤖 AI 专用组（绝不含 DIRECT，且不把自动测速放首位防误选低延迟 HKG）
+    if (!config["proxy-groups"].some((g) => g && g.name === AI_GROUP)) {
+      const insertAt = Math.min(1, config["proxy-groups"].length);
+      config["proxy-groups"].splice(insertAt, 0, {
+        name: AI_GROUP,
+        type: "select",
+        proxies: [
+          ...cfAiMembers,
+          ...(config["proxy-groups"].some((g) => g && g.name === "♻️ 自动选择") ? ["♻️ 自动选择"] : []),
+          ...(config["proxy-groups"].some((g) => g && g.name === "🔯 故障转移") ? ["🔯 故障转移"] : []),
+        ],
+      });
+    }
+
     const groupNames = new Set(
       config["proxy-groups"].map((g) => g && g.name).filter(Boolean)
     );
@@ -255,6 +311,8 @@ function main(config) {
 
     const cfPrependRules = [
       ...commonPrependRules,
+      // AI 规则置顶走独立 🤖 AI 专用组，避免被 CloudFlareCDN / 通用 google 规则或主出口切换拖到受限地区
+      ...buildAiRules(AI_GROUP),
       `DOMAIN-SUFFIX,browserleaks.com,${ipCheckTarget}`,
       `DOMAIN-SUFFIX,ipleak.net,${ipCheckTarget}`,
       `DOMAIN-SUFFIX,whoer.net,${ipCheckTarget}`,
@@ -269,26 +327,36 @@ function main(config) {
 
   const isSG = (n) => /新加坡|\bSG\b/i.test(n) && !isInfo(n);
   const isUS = (n) => /美国|\bUS\b/i.test(n) && !isInfo(n);
+  const isJP = (n) => /日本|\bJP\b/i.test(n) && !isInfo(n);
+  const isTW = (n) => /台湾|\bTW\b/i.test(n) && !isInfo(n);
   const isHalf = (n) => /x0\.5/i.test(n);
   const isHigh = (n) => /x[2-9]|x\d{2,}/i.test(n);
   const uniq = (arr) => [...new Set(arr)];
   const nonEmpty = (arr, fallback) => (arr.length > 0 ? arr : fallback);
 
-  const anyUsable = nonEmpty(
-    allProxies.filter((n) => !isInfo(n)),
-    ["DIRECT"]
-  );
+  const usableNames = allProxies.filter((n) => !isInfo(n));
+  const anyUsable = nonEmpty(usableNames, ["DIRECT"]);
 
+  // AI 安全白名单：严格剔除香港/澳门/大陆/俄等受限地区，且绝不包含 DIRECT 或 🚀 节点选择
+  const aiSafeAll = usableNames.filter((n) => !isAiBlocked(n));
   const sgAll = allProxies.filter(isSG);
   const usAll = allProxies.filter(isUS);
+  const jpAll = allProxies.filter(isJP);
+  const twAll = allProxies.filter(isTW);
   const sgHalf = sgAll.filter(isHalf);
   const usHalf = usAll.filter(isHalf);
+  const jpHalf = jpAll.filter(isHalf);
   const sg1x = sgAll.filter((n) => !isHalf(n) && !isHigh(n));
   const us1x = usAll.filter((n) => !isHalf(n) && !isHigh(n));
+  const jp1x = jpAll.filter((n) => !isHalf(n) && !isHigh(n));
+  const tw1x = twAll.filter((n) => !isHalf(n) && !isHigh(n));
   const sgHigh = sgAll.filter(isHigh);
   const usHigh = usAll.filter(isHigh);
+  const jpHigh = jpAll.filter(isHigh);
+  const twHigh = twAll.filter(isHigh);
   const otherRegions = allProxies.filter((n) => !isSG(n) && !isUS(n) && !isInfo(n));
 
+  // 严格按低倍率在前、4x 专线在后的顺序构造 fallback 队列
   const sgLowToHigh = uniq([...sg1x, ...sgHalf, ...sgHigh]);
   const usLowToHigh = uniq([...us1x, ...usHalf, ...usHigh]);
   const saverLowToHigh = uniq([
@@ -299,8 +367,16 @@ function main(config) {
     ...sgHigh,
     ...usHigh,
   ]);
+  // AI 自动故障转移队列：新 → 美 → 日 → 台（低倍优先，全挂再切 4x；绝不碰港/澳/中/俄）
+  const aiAutoChain = uniq([
+    ...sg1x, ...sgHalf,
+    ...us1x, ...usHalf,
+    ...jp1x, ...jpHalf,
+    ...tw1x,
+    ...sgHigh, ...usHigh, ...jpHigh, ...twHigh,
+    ...aiSafeAll,
+  ]);
 
-  const AI_GROUP = "🤖 AI 专用";
   const MEDIA_GROUP = "🎬 流媒体";
   const SG_AUTO_GROUP = "🇸🇬 新加坡 (低倍→4x)";
   const US_AUTO_GROUP = "🇺🇸 美国 (低倍→4x)";
@@ -330,16 +406,30 @@ function main(config) {
       ],
     },
     {
+      // 严禁包含 DIRECT / 🌐 其他地区(含港) / 🚀 节点选择，防止误切主出口把 AI 拖进受限区
       name: AI_GROUP,
       type: "select",
       proxies: [
+        AI_AUTO_GROUP,
         SG_AUTO_GROUP,
         US_AUTO_GROUP,
         SG_MANUAL_GROUP,
         US_MANUAL_GROUP,
-        OTHER_GROUP,
-        MAIN_GROUP,
+        AI_SAFE_GROUP,
       ],
+    },
+    {
+      name: AI_AUTO_GROUP,
+      type: "fallback",
+      url: testUrl,
+      interval: 600,
+      lazy: true,
+      proxies: nonEmpty(aiAutoChain, nonEmpty(aiSafeAll, anyUsable)),
+    },
+    {
+      name: AI_SAFE_GROUP,
+      type: "select",
+      proxies: nonEmpty(aiSafeAll, anyUsable),
     },
     {
       name: MEDIA_GROUP,
@@ -409,16 +499,8 @@ function main(config) {
     `DOMAIN-SUFFIX,ipleak.net,${MAIN_GROUP}`,
     `DOMAIN-SUFFIX,whoer.net,${MAIN_GROUP}`,
 
-    // AI 与 Google APIs 统一走 AI 专用组
-    `GEOSITE,openai,${AI_GROUP}`,
-    `GEOSITE,anthropic,${AI_GROUP}`,
-    `GEOSITE,google-gemini,${AI_GROUP}`,
-    `DOMAIN-SUFFIX,googleapis.com,${AI_GROUP}`,
-    `DOMAIN-SUFFIX,aistudio.google.com,${AI_GROUP}`,
-    `DOMAIN-SUFFIX,gemini.google.com,${AI_GROUP}`,
-    `DOMAIN-SUFFIX,claude.ai,${AI_GROUP}`,
-    `DOMAIN-SUFFIX,chatgpt.com,${AI_GROUP}`,
-    `DOMAIN-SUFFIX,perplexity.ai,${AI_GROUP}`,
+    // 全量 AI 与 Antigravity / Google APIs 锁定 AI 专用安全组（排除港/澳/中/俄/直连）
+    ...buildAiRules(AI_GROUP),
   ];
 
   // 保护语义直连/拦截旧组，不误改写为代理
