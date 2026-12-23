@@ -1,11 +1,21 @@
-// FlClash (Android) 覆写脚本 - 自适应双模式 + AI 受限地区硬隔离 (2026-12-21)
-// 远程订阅地址：https://raw.githubusercontent.com/meitiananhao/proxy-rules/main/FlClash-SaveData.js
+// Clash Verge Rev 全局扩展脚本 - 自适应双模式 (2026-12-21)
 // 模式 1（商业机场，如轻语机场）：新加坡/美国 低倍→4x 故障回退 + 流媒体省流 + YouTube 与 Google 同出口
 // 模式 2（CF 自建 edgetunnel / vless+ws 订阅）：保留原生策略组与全量分流规则（不再误改 🎯 全球直连 / 🛑 全球拦截），
 //        仅注入透明直连清单、关闭 IPv6、禁 QUIC、去 198.18 脏规则、明确 udp:false 与测速降频(lazy:true, interval:600)
 
 function main(config, profileName) {
   if (!config || typeof config !== "object") {
+    return config;
+  }
+
+  // 混用省流配置（自带 proxy-providers 双订阅）：保留其自定义分组、规则与 WebRTC 拦截，直接放行
+  if (
+    (config["proxy-providers"] &&
+      typeof config["proxy-providers"] === "object" &&
+      Object.keys(config["proxy-providers"]).length > 0) ||
+    /混合省流|hybrid/i.test(String(profileName || ""))
+  ) {
+    config["ipv6"] = false;
     return config;
   }
 
@@ -39,7 +49,7 @@ function main(config, profileName) {
     ])
   );
   const transparentDirectRules = [
-    // Tailscale 与内网网段绝对置顶放行
+    // Tailscale P2P 数据面与内网网段绝对置顶放行（tailscale.com DERP 信令走代理，避免被本地运营商拦截）
     "DOMAIN-SUFFIX,ts.net,DIRECT",
     "IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
     "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
@@ -249,10 +259,22 @@ function main(config, profileName) {
       config["proxy-groups"] = existingGroups.map((g) => {
         if (!g || typeof g !== "object") return g;
         const gType = String(g.type || "").toLowerCase();
-        if (gType === "url-test" || gType === "fallback" || gType === "load-balance") {
+        if (gType === "url-test") {
           return Object.assign({}, g, {
             url: g.url || testUrl,
-            interval: Math.max(Number(g.interval) || 0, 600),
+            interval: 300,
+            timeout: 3000,
+            tolerance: 80,
+            "max-failed-times": 2,
+            lazy: true,
+          });
+        }
+        if (gType === "fallback" || gType === "load-balance") {
+          return Object.assign({}, g, {
+            url: g.url || testUrl,
+            interval: 300,
+            timeout: 3000,
+            "max-failed-times": 2,
             lazy: true,
           });
         }
@@ -367,12 +389,11 @@ function main(config, profileName) {
     ...sgHigh,
     ...usHigh,
   ]);
-  // AI 自动故障转移队列：新 → 美 → 日 → 台（低倍优先，全挂再切 4x；绝不碰港/澳/中/俄）
+  // AI 自动故障转移队列：新美 1x BGP → 日台 1x BGP → 0.5x → 4x 专线（绝不碰港/澳/中/俄）
   const aiAutoChain = uniq([
-    ...sg1x, ...sgHalf,
-    ...us1x, ...usHalf,
-    ...jp1x, ...jpHalf,
-    ...tw1x,
+    ...sg1x, ...us1x,
+    ...jp1x, ...tw1x,
+    ...sgHalf, ...usHalf, ...jpHalf,
     ...sgHigh, ...usHigh, ...jpHigh, ...twHigh,
     ...aiSafeAll,
   ]);
@@ -486,6 +507,9 @@ function main(config, profileName) {
 
   const prependRules = [
     ...commonPrependRules,
+    // Tailscale 控制面与中继走主出口（避免国内直连被拦截），ts.net / 100.64.0.0/10 保持 DIRECT
+    `DOMAIN-SUFFIX,tailscale.com,${MAIN_GROUP}`,
+    `DOMAIN-SUFFIX,tailscale.io,${MAIN_GROUP}`,
     // YouTube 与 Google 必须同出口，避免触发 google.com/sorry 时出现 IP1 ≠ IP2 死锁
     `GEOSITE,youtube,${MAIN_GROUP}`,
     // 其余流媒体自动分流到省流优先组（0.5x → 1x → 4x 兜底）
