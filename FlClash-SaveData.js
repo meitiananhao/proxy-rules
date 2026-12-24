@@ -331,6 +331,7 @@ function main(config, profileName) {
     "AND,((NETWORK,UDP),(DST-PORT,5349)),REJECT",
     "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,youtube)),REJECT",
     "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,google)),REJECT",
+    "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,spotify)),REJECT",
     "GEOSITE,category-ads-all,REJECT",
     ...DIRECT_PROCESSES.map((p) => `PROCESS-NAME,${p},DIRECT`),
     "GEOSITE,private,DIRECT",
