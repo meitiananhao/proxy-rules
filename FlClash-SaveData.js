@@ -275,6 +275,7 @@ function main(config, profileName) {
     "DOMAIN-SUFFIX,whoer.net,🚀 日常上网",
     ...AI_RULES,
     "GEOSITE,youtube,🚀 日常上网",
+    "GEOSITE,google,🚀 日常上网",
     "GEOSITE,netflix,🎬 流媒体",
     "GEOSITE,disney,🎬 流媒体",
     "GEOSITE,spotify,🎬 流媒体",
