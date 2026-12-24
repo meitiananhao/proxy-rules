@@ -89,6 +89,13 @@ function main(config, profileName) {
     "investing.com",
     "invdn.com"
 ];
+  const SPOTIFY_LOGIN_DOMAINS = [
+    "accounts.spotify.com",
+    "login5.spotify.com",
+    "login.spotify.com",
+    "challenge.spotify.com",
+    "www.spotify.com"
+];
   const DIRECT_CIDRS = [
     "10.0.0.0/8",
     "172.16.0.0/12",
@@ -331,7 +338,6 @@ function main(config, profileName) {
     "AND,((NETWORK,UDP),(DST-PORT,5349)),REJECT",
     "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,youtube)),REJECT",
     "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,google)),REJECT",
-    "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,spotify)),REJECT",
     "GEOSITE,category-ads-all,REJECT",
     ...DIRECT_PROCESSES.map((p) => `PROCESS-NAME,${p},DIRECT`),
     "GEOSITE,private,DIRECT",
@@ -353,9 +359,10 @@ function main(config, profileName) {
     ...OVERSEAS_SOCIAL_DOMAINS.map((d) => `DOMAIN-SUFFIX,${d},🚀 日常上网`),
     "GEOSITE,youtube,🚀 日常上网",
     "GEOSITE,google,🚀 日常上网",
+    ...SPOTIFY_LOGIN_DOMAINS.map((d) => `DOMAIN,${d},🎬 流媒体`),
+    "GEOSITE,spotify,DIRECT",
     "GEOSITE,netflix,🎬 流媒体",
     "GEOSITE,disney,🎬 流媒体",
-    "GEOSITE,spotify,🎬 流媒体",
     "GEOSITE,twitch,🎬 流媒体",
     "GEOSITE,hbo,🎬 流媒体",
     "GEOSITE,tiktok,🎬 流媒体",
