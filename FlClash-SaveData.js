@@ -76,6 +76,13 @@ function main(config, profileName) {
     "iflyrec.com",
     "codefather.cn"
 ];
+  const GOOGLE_PAYMENT_DOMAINS = [
+    "wallet.google.com",
+    "pay.google.com",
+    "payments.google.com",
+    "wallet-pa.googleapis.com",
+    "payments-pa.googleapis.com"
+];
   const CRYPTO_EXCHANGE_DOMAINS = [
     "binance.com",
     "binance.me",
@@ -154,6 +161,15 @@ function main(config, profileName) {
     "DOMAIN-SUFFIX,notebooklm.google.com,🤖 AI 专用",
     "DOMAIN-SUFFIX,notebooklm.google,🤖 AI 专用",
     "DOMAIN-SUFFIX,generativelanguage.googleapis.com,🤖 AI 专用",
+    "DOMAIN-SUFFIX,robinfrontend-pa.googleapis.com,🤖 AI 专用",
+    "DOMAIN-SUFFIX,assistant-s3-pa.googleapis.com,🤖 AI 专用",
+    "DOMAIN-SUFFIX,proactivebackend-pa.googleapis.com,🤖 AI 专用",
+    "DOMAIN-SUFFIX,geller-pa.googleapis.com,🤖 AI 专用",
+    "DOMAIN-SUFFIX,aisandbox-pa.googleapis.com,🤖 AI 专用",
+    "DOMAIN-SUFFIX,alkalimakersuite-pa.clients6.google.com,🤖 AI 专用",
+    "DOMAIN-SUFFIX,bard.google.com,🤖 AI 专用",
+    "DOMAIN-SUFFIX,deepmind.com,🤖 AI 专用",
+    "DOMAIN-SUFFIX,deepmind.google,🤖 AI 专用",
     "DOMAIN-SUFFIX,jules.google.com,🤖 AI 专用",
     "DOMAIN-SUFFIX,labs.google,🤖 AI 专用",
     "DOMAIN-SUFFIX,antigravity.google,🤖 AI 专用",
@@ -363,6 +379,7 @@ function main(config, profileName) {
     "DOMAIN-SUFFIX,browserleaks.com,🚀 日常上网",
     "DOMAIN-SUFFIX,ipleak.net,🚀 日常上网",
     "DOMAIN-SUFFIX,whoer.net,🚀 日常上网",
+    ...GOOGLE_PAYMENT_DOMAINS.map((d) => `DOMAIN-SUFFIX,${d},🛡️ AI 付费自动 (1x→0.5x→4x)`),
     ...AI_RULES,
     ...CRYPTO_EXCHANGE_DOMAINS.map((d) => `DOMAIN-SUFFIX,${d},🪙 交易所专用`),
     "GEOSITE,telegram,🚀 日常上网",
