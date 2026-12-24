@@ -89,12 +89,13 @@ function main(config, profileName) {
     "investing.com",
     "invdn.com"
 ];
-  const SPOTIFY_LOGIN_DOMAINS = [
-    "accounts.spotify.com",
-    "login5.spotify.com",
-    "login.spotify.com",
-    "challenge.spotify.com",
-    "www.spotify.com"
+  const SPOTIFY_EXTRA_DOMAINS = [
+    "audio-ak-spotify-com.akamaized.net",
+    "heads4-ak-spotify-com.akamaized.net",
+    "audio4-ak-spotify-com.akamaized.net",
+    "audio-akp-spotify-com.akamaized.net",
+    "spotifycdn.com",
+    "scdn.co"
 ];
   const DIRECT_CIDRS = [
     "10.0.0.0/8",
@@ -320,6 +321,7 @@ function main(config, profileName) {
     mkFallback("🪙 交易所自动 (台湾1x→亚太)", ["🪙 台湾 1x BGP", "🪙 交易所备用 (台4x/韩/澳/马)"]),
     mkFallback("🪙 台湾 1x BGP", tw1x),
     mkFallback("🪙 交易所备用 (台4x/韩/澳/马)", cryptoBackup, 600),
+    mkFallback("🎵 Spotify 0.5x 省流", ["🛡️ AI 0.5x 备用", "🛡️ AI 付费自动 (1x→0.5x→4x)"]),
     mkFallback("🛰️ Tailscale 中继 (亚太1x)", ["🛡️ AI 日台 1x BGP", "🛡️ AI 付费新加坡 (1x优先)"]),
   ];
 
@@ -338,6 +340,7 @@ function main(config, profileName) {
     "AND,((NETWORK,UDP),(DST-PORT,5349)),REJECT",
     "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,youtube)),REJECT",
     "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,google)),REJECT",
+    "AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,spotify)),REJECT",
     "GEOSITE,category-ads-all,REJECT",
     ...DIRECT_PROCESSES.map((p) => `PROCESS-NAME,${p},DIRECT`),
     "GEOSITE,private,DIRECT",
@@ -359,8 +362,8 @@ function main(config, profileName) {
     ...OVERSEAS_SOCIAL_DOMAINS.map((d) => `DOMAIN-SUFFIX,${d},🚀 日常上网`),
     "GEOSITE,youtube,🚀 日常上网",
     "GEOSITE,google,🚀 日常上网",
-    ...SPOTIFY_LOGIN_DOMAINS.map((d) => `DOMAIN,${d},🎬 流媒体`),
-    "GEOSITE,spotify,DIRECT",
+    ...SPOTIFY_EXTRA_DOMAINS.map((d) => `DOMAIN-SUFFIX,${d},🎵 Spotify 0.5x 省流`),
+    "GEOSITE,spotify,🎵 Spotify 0.5x 省流",
     "GEOSITE,netflix,🎬 流媒体",
     "GEOSITE,disney,🎬 流媒体",
     "GEOSITE,twitch,🎬 流媒体",
