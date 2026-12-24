@@ -20,6 +20,8 @@ function main(config, profileName) {
   const TRANSPARENT_DIRECT_DOMAINS = [
     "just.edu.cn",
     "edu.cn",
+    "17wanxiao.com",
+    "zanao.com",
     "cnki.net",
     "wanfangdata.com.cn",
     "chaoxing.com",
@@ -28,15 +30,64 @@ function main(config, profileName) {
     "xueyinonline.com",
     "gov.cn",
     "12306.cn",
+    "longyixing.cn",
+    "10086.cn",
     "icbc.com.cn",
     "ccb.com",
     "abchina.com",
     "boc.cn",
     "bankcomm.com",
     "cmbchina.com",
+    "psbc.com",
     "unionpay.com",
     "95516.com",
-    "longyixing.cn"
+    "alipay.com",
+    "alipayobjects.com",
+    "ebscn.com",
+    "chinastock.com.cn",
+    "citics.com",
+    "ecitic.com",
+    "eastmoney.com",
+    "1234567.com.cn",
+    "10jqka.com.cn",
+    "cls.cn",
+    "wallstreetcn.com"
+];
+  const DOMESTIC_APP_DIRECT_DOMAINS = [
+    "deepseek.com",
+    "fanqietodo.com",
+    "maimemo.com",
+    "eudic.net",
+    "frdic.com",
+    "fenbi.com",
+    "zsxq.com",
+    "jihuanshe.com",
+    "iflyrec.com",
+    "codefather.cn"
+];
+  const CRYPTO_EXCHANGE_DOMAINS = [
+    "binance.com",
+    "binance.me",
+    "binance.cloud",
+    "binance.info",
+    "bnbstatic.com",
+    "binancezh.top",
+    "bybit.com",
+    "bytick.com",
+    "bycsi.com",
+    "byabcde.com",
+    "bybit-global.com"
+];
+  const OVERSEAS_SOCIAL_DOMAINS = [
+    "x.com",
+    "twitter.com",
+    "twimg.com",
+    "t.co",
+    "instagram.com",
+    "cdninstagram.com",
+    "fbcdn.net",
+    "investing.com",
+    "invdn.com"
 ];
   const DIRECT_CIDRS = [
     "10.0.0.0/8",
@@ -175,6 +226,12 @@ function main(config, profileName) {
   const sgAll = safeAll.filter((n) => sgRe.test(n));
   const usAll = safeAll.filter((n) => usRe.test(n));
   const jptwAll = safeAll.filter((n) => jptwRe.test(n));
+  const tw1x = allNames.filter((n) => /(台湾|\bTW\b)/i.test(n) && !lowHalfRe.test(n) && !highMulRe.test(n));
+  const cryptoBackup = allNames.filter(
+    (n) =>
+      /(台湾|韩国|澳大利亚|马来西亚|越南|泰国|\bTW\b|\bKR\b|\bAU\b|\bMY\b)/i.test(n) &&
+      !/(美国|香港|澳门|新加坡|日本|英国|加拿大|中国|俄|\bUS\b|\bHK\b|\bMO\b|\bSG\b|\bJP\b|\bUK\b|\bGB\b|\bCA\b|\bCN\b|\bRU\b)/i.test(n)
+  );
 
   const nonEmpty = (arr, fb) => (arr.length > 0 ? arr : fb);
   const fallbackPool = nonEmpty(safeAll, nonEmpty(allNames, ["DIRECT"]));
@@ -218,6 +275,15 @@ function main(config, profileName) {
       ],
     },
     {
+      name: "🪙 交易所专用",
+      type: "select",
+      proxies: [
+        "🪙 交易所自动 (台湾1x→亚太)",
+        "🪙 台湾 1x BGP",
+        ...nonEmpty(cryptoBackup, fallbackPool),
+      ],
+    },
+    {
       name: "🎬 流媒体",
       type: "select",
       proxies: [
@@ -244,6 +310,9 @@ function main(config, profileName) {
     mkFallback("🛡️ AI 付费新加坡 (1x优先)", sgAll),
     mkFallback("🛡️ AI 付费美国 (1x优先)", usAll),
     mkFallback("🛡️ AI 付费日台 (1x优先)", jptwAll),
+    mkFallback("🪙 交易所自动 (台湾1x→亚太)", ["🪙 台湾 1x BGP", "🪙 交易所备用 (台4x/韩/澳/马)"]),
+    mkFallback("🪙 台湾 1x BGP", tw1x),
+    mkFallback("🪙 交易所备用 (台4x/韩/澳/马)", cryptoBackup, 600),
     mkFallback("🛰️ Tailscale 中继 (亚太1x)", ["🛡️ AI 日台 1x BGP", "🛡️ AI 付费新加坡 (1x优先)"]),
   ];
 
@@ -255,6 +324,7 @@ function main(config, profileName) {
     "DOMAIN-SUFFIX,tailscale.io,🛰️ Tailscale 中继 (亚太1x)",
     ...DIRECT_CIDRS.map((c) => `IP-CIDR,${c},DIRECT,no-resolve`),
     ...TRANSPARENT_DIRECT_DOMAINS.map((d) => `DOMAIN-SUFFIX,${d},DIRECT`),
+    ...DOMESTIC_APP_DIRECT_DOMAINS.map((d) => `DOMAIN-SUFFIX,${d},DIRECT`),
     "DOMAIN,dns.alidns.com,DIRECT",
     "DOMAIN,doh.pub,DIRECT",
     "AND,((NETWORK,UDP),(DST-PORT,19302)),REJECT",
@@ -274,6 +344,12 @@ function main(config, profileName) {
     "DOMAIN-SUFFIX,ipleak.net,🚀 日常上网",
     "DOMAIN-SUFFIX,whoer.net,🚀 日常上网",
     ...AI_RULES,
+    ...CRYPTO_EXCHANGE_DOMAINS.map((d) => `DOMAIN-SUFFIX,${d},🪙 交易所专用`),
+    "GEOSITE,telegram,🚀 日常上网",
+    "GEOIP,telegram,🚀 日常上网,no-resolve",
+    "GEOSITE,twitter,🚀 日常上网",
+    "GEOSITE,instagram,🚀 日常上网",
+    ...OVERSEAS_SOCIAL_DOMAINS.map((d) => `DOMAIN-SUFFIX,${d},🚀 日常上网`),
     "GEOSITE,youtube,🚀 日常上网",
     "GEOSITE,google,🚀 日常上网",
     "GEOSITE,netflix,🎬 流媒体",
